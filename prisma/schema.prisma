@@ -1,0 +1,339 @@
+// Prisma schema for Production-Grade Movie Ticket Booking Platform (MySQL)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  ADMIN
+  CINEMA_MANAGER
+  STAFF
+  CUSTOMER
+}
+
+enum ScreenFormat {
+  STANDARD_2D
+  STANDARD_3D
+  IMAX_2D
+  IMAX_3D
+  DOLBY_ATMOS
+  FOUR_DX
+}
+
+enum SeatType {
+  REGULAR
+  PREMIUM
+  VIP
+  RECLINER
+  WHEELCHAIR
+}
+
+enum SeatStatus {
+  AVAILABLE
+  HELD
+  BOOKED
+  BLOCKED
+}
+
+enum MovieStatus {
+  NOW_SHOWING
+  COMING_SOON
+  ENDED
+}
+
+enum AgeRating {
+  U
+  UA
+  A
+  PG_13
+  R
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  MOCK_TEST
+  CREDIT_CARD
+  DEBIT_CARD
+  UPI
+  NET_BANKING
+  WALLET
+}
+
+enum TicketStatus {
+  ACTIVE
+  USED
+  CANCELLED
+}
+
+// ==========================================
+// MODELS
+// ==========================================
+
+model User {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  name         String
+  phone        String?
+  role         UserRole  @default(CUSTOMER)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  bookings     Booking[]
+  heldSeats    ShowtimeSeat[] @relation("HeldByUser")
+
+  @@map("users")
+}
+
+model Cinema {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  city        String
+  address     String   @db.Text
+  latitude    Float?
+  longitude   Float?
+  amenities   Json?    // Array of string amenities e.g. ["Dolby Atmos", "Recliner Seats", "Parking", "Food Court"]
+  images      Json?    // Array of cinema exterior/interior photos
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  screens     Screen[]
+
+  @@index([city])
+  @@map("cinemas")
+}
+
+model Screen {
+  id          String       @id @default(uuid())
+  cinemaId    String       @map("cinema_id")
+  cinema      Cinema       @relation(fields: [cinemaId], references: [id], onDelete: Cascade)
+  name        String       // e.g. "Screen 1 - IMAX", "Audi 2"
+  format      ScreenFormat @default(STANDARD_2D)
+  totalRows   Int          @default(10) @map("total_rows")
+  totalCols   Int          @default(15) @map("total_cols")
+  totalSeats  Int          @default(150) @map("total_seats")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  seats       Seat[]
+  showtimes   Showtime[]
+
+  @@index([cinemaId])
+  @@map("screens")
+}
+
+model Seat {
+  id         String   @id @default(uuid())
+  screenId   String   @map("screen_id")
+  screen     Screen   @relation(fields: [screenId], references: [id], onDelete: Cascade)
+  rowName    String   @map("row_name")    // e.g. "A", "B", "C"
+  seatNumber Int      @map("seat_number") // e.g. 1, 2, 3
+  seatLabel  String   @map("seat_label")  // e.g. "A1", "A2"
+  seatType   SeatType @default(REGULAR) @map("seat_type")
+  rowIndex   Int      @map("row_index")   // 0-indexed row for grid rendering
+  colIndex   Int      @map("col_index")   // 0-indexed column for grid rendering
+  isAisle    Boolean  @default(false) @map("is_aisle")
+  isActive   Boolean  @default(true) @map("is_active")
+
+  showtimeSeats ShowtimeSeat[]
+
+  @@unique([screenId, rowName, seatNumber])
+  @@index([screenId])
+  @@map("seats")
+}
+
+model Movie {
+  id           String      @id @default(uuid())
+  title        String
+  slug         String      @unique
+  synopsis     String      @db.Text
+  durationMins Int         @map("duration_mins")
+  ageRating    AgeRating   @default(UA) @map("age_rating")
+  language     String      @default("English")
+  releaseDate  DateTime    @map("release_date")
+  posterUrl    String      @db.Text @map("poster_url")
+  backdropUrl  String?     @db.Text @map("backdrop_url")
+  trailerUrl   String?     @db.Text @map("trailer_url")
+  genres       Json        // Array of genres e.g. ["Action", "Sci-Fi", "Thriller"]
+  cast         Json?       // Array of actor objects [{name: "Tom Cruise", role: "Ethan Hunt", image: "..."}]
+  director     String?
+  status       MovieStatus @default(NOW_SHOWING)
+  rating       Float       @default(8.5)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  showtimes    Showtime[]
+
+  @@index([status])
+  @@index([language])
+  @@map("movies")
+}
+
+model Showtime {
+  id            String   @id @default(uuid())
+  movieId       String   @map("movie_id")
+  movie         Movie    @relation(fields: [movieId], references: [id], onDelete: Cascade)
+  screenId      String   @map("screen_id")
+  screen        Screen   @relation(fields: [screenId], references: [id], onDelete: Cascade)
+  startTime     DateTime @map("start_time")
+  endTime       DateTime @map("end_time")
+  
+  // Base tiered prices for this showtime
+  regularPrice  Float    @default(150.0) @map("regular_price")
+  premiumPrice  Float    @default(250.0) @map("premium_price")
+  vipPrice      Float    @default(400.0) @map("vip_price")
+  reclinerPrice Float    @default(550.0) @map("recliner_price")
+
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  showtimeSeats ShowtimeSeat[]
+  bookings      Booking[]
+
+  @@index([movieId, startTime])
+  @@index([screenId, startTime])
+  @@map("showtimes")
+}
+
+model ShowtimeSeat {
+  id             String     @id @default(uuid())
+  showtimeId     String     @map("showtime_id")
+  showtime       Showtime   @relation(fields: [showtimeId], references: [id], onDelete: Cascade)
+  seatId         String     @map("seat_id")
+  seat           Seat       @relation(fields: [seatId], references: [id], onDelete: Cascade)
+  price          Float
+  status         SeatStatus @default(AVAILABLE)
+  
+  // Temporary reservation locking
+  heldByUserId   String?    @map("held_by_user_id")
+  heldByUser     User?      @relation("HeldByUser", fields: [heldByUserId], references: [id], onDelete: SetNull)
+  heldUntil      DateTime?  @map("held_until")
+  
+  // Finalized booking relation
+  bookingId      String?    @map("booking_id")
+  booking        Booking?   @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  
+  version        Int        @default(1) // For optimistic concurrency control
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@unique([showtimeId, seatId])
+  @@index([showtimeId, status])
+  @@index([heldUntil])
+  @@map("showtime_seats")
+}
+
+model Booking {
+  id             String        @id @default(uuid())
+  bookingCode    String        @unique @map("booking_code") // e.g. "BKG-7X9Q2"
+  userId         String        @map("user_id")
+  user           User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  showtimeId     String        @map("showtime_id")
+  showtime       Showtime      @relation(fields: [showtimeId], references: [id], onDelete: Restrict)
+  
+  totalSeats     Int           @map("total_seats")
+  baseAmount     Float         @map("base_amount")
+  convenienceFee Float         @default(30.0) @map("convenience_fee")
+  taxAmount      Float         @default(18.0) @map("tax_amount")
+  totalAmount    Float         @map("total_amount")
+  status         BookingStatus @default(PENDING)
+  
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  tickets        Ticket[]
+  payment        Payment?
+  bookingAddons  BookingAddon[]
+  showtimeSeats  ShowtimeSeat[]
+
+  @@index([userId, status])
+  @@index([showtimeId])
+  @@map("bookings")
+}
+
+model Ticket {
+  id               String       @id @default(uuid())
+  ticketCode       String       @unique @map("ticket_code") // e.g. "TCK-A1-7X9Q2"
+  bookingId        String       @map("booking_id")
+  booking          Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  seatLabel        String       @map("seat_label")
+  seatType         SeatType     @map("seat_type")
+  price            Float
+  qrCodeData       String       @db.Text @map("qr_code_data") // Base64 data URL or payload
+  verificationHash String       @unique @map("verification_hash")
+  status           TicketStatus @default(ACTIVE)
+  checkedInAt      DateTime?    @map("checked_in_at")
+  checkedInBy      String?      @map("checked_in_by")
+  createdAt        DateTime     @default(now()) @map("created_at")
+
+  @@index([bookingId])
+  @@map("tickets")
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  bookingId     String        @unique @map("booking_id")
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  provider      String        @default("MOCK_SIMULATOR") // "MOCK_SIMULATOR", "STRIPE", "RAZORPAY"
+  transactionId String        @unique @map("transaction_id")
+  amount        Float
+  currency      String        @default("INR")
+  status        PaymentStatus @default(PENDING)
+  paymentMethod PaymentMethod @default(MOCK_TEST) @map("payment_method")
+  rawResponse   Json?         @map("raw_response")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  @@map("payments")
+}
+
+model Addon {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  category    String   @default("SNACKS") // "SNACKS", "BEVERAGES", "COMBOS"
+  price       Float
+  imageUrl    String?  @db.Text @map("image_url")
+  isAvailable Boolean  @default(true) @map("is_available")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  bookingAddons BookingAddon[]
+
+  @@map("addons")
+}
+
+model BookingAddon {
+  id         String   @id @default(uuid())
+  bookingId  String   @map("booking_id")
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  addonId    String   @map("addon_id")
+  addon      Addon    @relation(fields: [addonId], references: [id], onDelete: Restrict)
+  quantity   Int      @default(1)
+  unitPrice  Float    @map("unit_price")
+  totalPrice Float    @map("total_price")
+
+  @@unique([bookingId, addonId])
+  @@map("booking_addons")
+}
